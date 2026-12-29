@@ -1,3 +1,4 @@
+
 (() => {
     const API_BASE = (() => {
         if (window.SHRINKR_API_BASE) {
@@ -6,8 +7,9 @@
         if (window.location.protocol === "file:") {
             return "http://localhost:8080";
         }
-        return "";
+        return "https://shrinkr-1.onrender.com";
     })();
+
 
     const els = {
         form: document.getElementById("shorten-form"),
