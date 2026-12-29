@@ -51,32 +51,52 @@
     }
 
     async function request(path, options = {}) {
-        let response;
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+        const timeoutMessage = "The server didn't respond in time. It may be starting up; please try again.";
 
         try {
-            response = await fetch(apiUrl(path), {
-                ...options,
-                headers: {
-                    Accept: "application/json",
-                    ...(options.body ? {"Content-Type": "application/json"} : {}),
-                    ...(options.headers || {})
+            let response;
+
+            try {
+                response = await fetch(apiUrl(path), {
+                    ...options,
+                    signal: controller.signal,
+                    headers: {
+                        Accept: "application/json",
+                        ...(options.body ? {"Content-Type": "application/json"} : {}),
+                        ...(options.headers || {})
+                    }
+                });
+            } catch (error) {
+                if (controller.signal.aborted) {
+                    throw new Error(timeoutMessage);
                 }
-            });
-        } catch (error) {
-            throw new Error("We couldn't reach the server. Make sure the backend is running and try again.");
+                throw new Error("We couldn't reach the server. Make sure the backend is running and try again.");
+            }
+
+            if (response.status === 204) {
+                return null;
+            }
+
+            const data = await response.json().catch(() => null);
+
+            if (controller.signal.aborted) {
+                throw new Error(timeoutMessage);
+            }
+
+            if (!response.ok) {
+                throw new Error(data?.message || `The request failed (${response.status}). Please try again.`);
+            }
+
+            if (!data || typeof data !== "object") {
+                throw new Error("The server returned an unexpected response. Please try again.");
+            }
+
+            return data;
+        } finally {
+            window.clearTimeout(timeoutId);
         }
-
-        if (response.status === 204) {
-            return null;
-        }
-
-        const data = await response.json().catch(() => null);
-
-        if (!response.ok) {
-            throw new Error(data?.message || `The request failed (${response.status}). Please try again.`);
-        }
-
-        return data;
     }
 
     function setFormMessage(message, type) {
@@ -407,6 +427,10 @@
                     customCode: customCode || null
                 })
             });
+
+            if (!createdLink.shortUrl) {
+                throw new Error("The server returned an unexpected response. Please try again.");
+            }
 
             showResult(createdLink);
             setFormMessage("Link shortened successfully. Your new link is ready below.", "success");
