@@ -192,5 +192,14 @@ src/test          Spring Boot integration tests
 ## Notes
 
 - Authentication is intentionally out of scope.
-- The frontend and API are served from the same Spring Boot application.
+- Locally, the frontend and API are served from the same Spring Boot application.
 - Set `APP_BASE_URL` when deploying behind a proxy or on a custom domain so generated short links use the correct public address.
+
+## Deploying to Vercel
+
+Vercel hosts static files only; it cannot run the Spring Boot JVM application. Deploy the two pieces separately:
+
+1. **Backend (Spring Boot + MySQL)** — deploy `Dockerfile` to a container host such as Render (the existing `APP_BASE_URL=https://shrinkr-j5mu.onrender.com` points there) and provision a MySQL database. Set `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `APP_BASE_URL` in that host's environment.
+2. **Frontend (static dashboard)** — import this repo into Vercel. `vercel.json` publishes `src/main/resources/static` (entry point `src/main/resources/static/index.html`, plus `css/styles.css`, `js/app.js`, and `favicon.svg`) and proxies `/api/*` and short-code paths to the backend URL in its `rewrites`. Update the `destination` host in `vercel.json` if the backend is deployed elsewhere.
+
+To make short links use the Vercel domain or a custom domain attached to Vercel, set `APP_BASE_URL` on the backend to that domain (for example `https://your-project.vercel.app`); Vercel's rewrite forwards `/{shortCode}` to the backend's redirect endpoint. If you instead point the browser directly at the backend with `window.SHRINKR_API_BASE`, set `APP_CORS_ALLOWED_ORIGINS` on the backend to include your Vercel domain (`https://*.vercel.app` is allowed by default).
