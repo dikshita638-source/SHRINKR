@@ -63,7 +63,14 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                 for (String param : query.split("&")) {
                     String lower = param.toLowerCase();
                     if (lower.startsWith("ssl-mode=")) {
+                        sslRequested = !lower.endsWith("disabled") && !lower.endsWith("preferred");
+                        continue;
+                    }
+                    if (lower.startsWith("sslmode=")) {
                         sslRequested = !lower.endsWith("disabled");
+                        if (!sslRequested) {
+                            queryParams.add(param);
+                        }
                         continue;
                     }
                     queryParams.add(param);
@@ -79,9 +86,14 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                 queryParams.add("useSSL=false");
             }
             if (sslRequested) {
-                addParamIfMissing(queryParams, "useSSL=true");
-                addParamIfMissing(queryParams, "requireSSL=true");
+                queryParams.removeIf(param -> {
+                    String lower = param.toLowerCase();
+                    return lower.startsWith("usessl=") || lower.startsWith("requiressl=") || lower.startsWith("sslmode=");
+                });
+                queryParams.add("sslMode=REQUIRED");
             }
+            addParamIfMissing(queryParams, "connectTimeout=10000");
+            addParamIfMissing(queryParams, "socketTimeout=30000");
             addParamIfMissing(queryParams, "allowPublicKeyRetrieval=true");
             addParamIfMissing(queryParams, "serverTimezone=UTC");
         } else {
@@ -92,9 +104,10 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                 queryParams.add("createDatabaseIfNotExist=true");
                 queryParams.add("useSSL=false");
             } else {
-                queryParams.add("useSSL=true");
-                queryParams.add("requireSSL=true");
+                queryParams.add("sslMode=REQUIRED");
             }
+            queryParams.add("connectTimeout=10000");
+            queryParams.add("socketTimeout=30000");
             queryParams.add("allowPublicKeyRetrieval=true");
             queryParams.add("serverTimezone=UTC");
         }
