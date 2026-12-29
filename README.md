@@ -60,9 +60,10 @@ The `url_mappings` table is created automatically on first run. The default JDBC
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SERVER_PORT` | `8080` | HTTP port |
-| `DB_URL` | `jdbc:mysql://localhost:3306/shrinkr?...` | JDBC connection URL |
-| `DB_USERNAME` | `root` | Database user |
-| `DB_PASSWORD` | empty | Database password |
+| `DB_URL` | `jdbc:mysql://localhost:3306/shrinkr?...` | JDBC connection URL; `DATABASE_URL` or `SPRING_DATASOURCE_URL` is also accepted, including `mysql://user:pass@host:port/db` connection strings |
+| `DB_USERNAME` | `root` | Database user; `DB_USER` / `MYSQL_USER` or the credentials in the connection string are also accepted |
+| `DB_PASSWORD` | empty | Database password; `MYSQL_PASSWORD` / `DB_PASS` or the credentials in the connection string are also accepted |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | `localhost`, `3306`, `shrinkr` | Alternative to a full URL (`MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE` are also accepted) |
 | `APP_BASE_URL` | request base URL | Public base URL used in generated short links, for example `https://shrn.kr` |
 | `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:*,http://127.0.0.1:*` | Comma-separated cross-origin patterns |
 
