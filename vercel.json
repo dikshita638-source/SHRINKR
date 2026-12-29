@@ -1,9 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "outputDirectory": "src/main/resources/static",
   "rewrites": [
     {
-      "source": "/:path*",
-      "destination": "/index.html"
+      "source": "/api/(.*)",
+      "destination": "https://shrinkr-j5mu.onrender.com/api/$1"
+    },
+    {
+      "source": "/((?!$|api/|css/|js/|favicon\\.svg|index\\.html|.*\\..*).*)",
+      "destination": "https://shrinkr-j5mu.onrender.com/$1"
     }
   ]
 }

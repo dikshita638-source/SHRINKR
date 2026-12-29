@@ -1,0 +1,10 @@
+src/main/java
+src/test
+.mvn
+mvnw
+mvnw.cmd
+pom.xml
+Dockerfile
+.dockerignore
+target
+README.md

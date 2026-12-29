@@ -1,15 +1,13 @@
 (() => {
-    const STORAGE_KEY = "shrinkr.links";
-    const MAX_URL_LENGTH = 2048;
-    const SHORT_CODE_LENGTH = 7;
-    const MAX_GENERATION_ATTEMPTS = 10;
-    const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const customCodePattern = /^[A-Za-z0-9_-]{3,30}$/;
-    const reservedCodes = new Set([
-        "api", "css", "js", "assets", "static", "images", "error", "index",
-        "favicon", "robots", "sitemap", "stats", "links", "dashboard", "admin",
-        "login", "signup", "shrinkr", "url", "urls"
-    ]);
+    const API_BASE = (() => {
+        if (window.SHRINKR_API_BASE) {
+            return String(window.SHRINKR_API_BASE).replace(/\/+$/, "");
+        }
+        if (window.location.protocol === "file:") {
+            return "http://localhost:8080";
+        }
+        return "";
+    })();
 
     const els = {
         form: document.getElementById("shorten-form"),
@@ -42,42 +40,63 @@
     };
 
     const numberFormat = new Intl.NumberFormat("en-US");
+    const customCodePattern = /^[A-Za-z0-9_-]{3,30}$/;
+    const MAX_URL_LENGTH = 2048;
 
     let links = [];
     let pendingDelete = null;
     let toastTimer = null;
 
-    function shortUrlFor(code) {
-        return `${window.location.origin}/${code}`;
+    function apiUrl(path) {
+        return `${API_BASE}${path}`;
     }
 
-    function readLinks() {
+    async function request(path, options = {}) {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 60000);
+        const timeoutMessage = "The server didn't respond in time. It may be starting up; please try again.";
+
         try {
-            const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "[]");
-            if (!Array.isArray(stored)) {
-                return [];
+            let response;
+
+            try {
+                response = await fetch(apiUrl(path), {
+                    ...options,
+                    signal: controller.signal,
+                    headers: {
+                        Accept: "application/json",
+                        ...(options.body ? {"Content-Type": "application/json"} : {}),
+                        ...(options.headers || {})
+                    }
+                });
+            } catch (error) {
+                if (controller.signal.aborted) {
+                    throw new Error(timeoutMessage);
+                }
+                throw new Error("We couldn't reach the server. Make sure the backend is running and try again.");
             }
-            return stored
-                .filter((item) => item && typeof item.shortCode === "string" && typeof item.originalUrl === "string")
-                .map((item) => ({
-                    id: Number(item.id) || Date.now(),
-                    originalUrl: item.originalUrl,
-                    shortCode: item.shortCode,
-                    clickCount: Math.max(0, Number(item.clickCount) || 0),
-                    createdAt: item.createdAt || new Date().toISOString()
-                }))
-                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id - a.id);
-        } catch (error) {
-            return [];
-        }
-    }
 
-    function saveLinks() {
-        try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(links));
-            return true;
-        } catch (error) {
-            return false;
+            if (response.status === 204) {
+                return null;
+            }
+
+            const data = await response.json().catch(() => null);
+
+            if (controller.signal.aborted) {
+                throw new Error(timeoutMessage);
+            }
+
+            if (!response.ok) {
+                throw new Error(data?.message || `The request failed (${response.status}). Please try again.`);
+            }
+
+            if (!data || typeof data !== "object") {
+                throw new Error("The server returned an unexpected response. Please try again.");
+            }
+
+            return data;
+        } finally {
+            window.clearTimeout(timeoutId);
         }
     }
 
@@ -142,78 +161,6 @@
         return "";
     }
 
-    function normalizeCustomCode(code) {
-        if (!customCodePattern.test(code)) {
-            throw new Error("Custom short codes must be 3-30 characters and use only letters, numbers, hyphens or underscores.");
-        }
-        if (reservedCodes.has(code.toLowerCase())) {
-            throw new Error("That custom short code is reserved. Please choose another one.");
-        }
-        if (links.some((link) => link.shortCode === code)) {
-            throw new Error(`The custom short code "${code}" is already taken. Try another one.`);
-        }
-        return code;
-    }
-
-    function generateCode() {
-        for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt++) {
-            let code = "";
-            if (window.crypto && window.crypto.getRandomValues) {
-                const random = new Uint32Array(SHORT_CODE_LENGTH);
-                window.crypto.getRandomValues(random);
-                for (let index = 0; index < SHORT_CODE_LENGTH; index++) {
-                    code += ALPHABET[random[index] % ALPHABET.length];
-                }
-            } else {
-                for (let index = 0; index < SHORT_CODE_LENGTH; index++) {
-                    code += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
-                }
-            }
-
-            if (!reservedCodes.has(code.toLowerCase()) && !links.some((link) => link.shortCode === code)) {
-                return code;
-            }
-        }
-        throw new Error("We couldn't generate a unique short code. Please try again.");
-    }
-
-    function createLink(originalUrl, customCode) {
-        const code = customCode ? normalizeCustomCode(customCode) : generateCode();
-        const createdAt = new Date().toISOString();
-        let id = Date.now();
-        while (links.some((link) => link.id === id)) {
-            id += 1;
-        }
-
-        const entry = {
-            id,
-            originalUrl,
-            shortCode: code,
-            clickCount: 0,
-            createdAt
-        };
-        const previous = links;
-        links = [entry, ...links];
-
-        if (!saveLinks()) {
-            links = previous;
-            throw new Error("Couldn't save the link locally. Check your browser storage settings.");
-        }
-
-        return { ...entry, shortUrl: shortUrlFor(entry.shortCode) };
-    }
-
-    function computeStats() {
-        const now = new Date();
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        return {
-            totalLinks: links.length,
-            totalClicks: links.reduce((sum, link) => sum + link.clickCount, 0),
-            linksThisMonth: links.filter((link) => new Date(link.createdAt) >= startOfMonth).length,
-            activeLinks: links.filter((link) => link.clickCount > 0).length
-        };
-    }
-
     function showResult(link) {
         els.resultOriginal.textContent = link.originalUrl;
         els.resultOriginal.title = link.originalUrl;
@@ -227,10 +174,39 @@
     }
 
     function renderStats(stats) {
-        els.statTotalLinks.textContent = numberFormat.format(stats.totalLinks);
-        els.statTotalClicks.textContent = numberFormat.format(stats.totalClicks);
-        els.statMonthLinks.textContent = numberFormat.format(stats.linksThisMonth);
-        els.statActiveLinks.textContent = numberFormat.format(stats.activeLinks);
+        const totalLinks = Number(stats?.totalLinks) || 0;
+        const totalClicks = Number(stats?.totalClicks) || 0;
+        const monthLinks = Number(stats?.linksThisMonth) || 0;
+        const activeLinks = Number(stats?.activeLinks) || 0;
+
+        els.statTotalLinks.textContent = numberFormat.format(totalLinks);
+        els.statTotalClicks.textContent = numberFormat.format(totalClicks);
+        els.statMonthLinks.textContent = numberFormat.format(monthLinks);
+        els.statActiveLinks.textContent = numberFormat.format(activeLinks);
+    }
+
+    function renderLoading() {
+        els.emptyState.hidden = true;
+        els.linksList.innerHTML = `
+            <div class="list-loading">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Loading your links...</span>
+            </div>
+        `;
+    }
+
+    function renderLoadError(message) {
+        els.emptyState.hidden = true;
+        els.linksList.innerHTML = `
+            <div class="list-error">
+                <span></span>
+                <button class="btn btn-ghost" type="button">Try again</button>
+            </div>
+        `;
+        els.linksList.querySelector(".list-error span").textContent = message;
+        els.linksList.querySelector(".list-error button").addEventListener("click", () => {
+            loadDashboard(true);
+        });
     }
 
     function renderLinks() {
@@ -244,9 +220,11 @@
 
         els.emptyState.hidden = true;
         const fragment = document.createDocumentFragment();
+
         links.forEach((link) => {
             fragment.appendChild(createLinkRow(link));
         });
+
         els.linksList.appendChild(fragment);
     }
 
@@ -296,16 +274,16 @@
         original.title = link.originalUrl;
 
         const shortLink = row.querySelector(".link-short");
-        shortLink.textContent = shortUrlFor(link.shortCode);
-        shortLink.href = shortLink.textContent;
-        shortLink.title = shortLink.textContent;
+        shortLink.textContent = link.shortUrl;
+        shortLink.href = link.shortUrl;
+        shortLink.title = link.shortUrl;
 
         const clicks = Number(link.clickCount) || 0;
         row.querySelector(".click-text").textContent = `${numberFormat.format(clicks)} ${clicks === 1 ? "click" : "clicks"}`;
 
         const copyButton = row.querySelector(".copy-link");
         copyButton.addEventListener("click", () => {
-            copyToClipboard(shortUrlFor(link.shortCode), copyButton);
+            copyToClipboard(link.shortUrl, copyButton);
         });
 
         const deleteButton = row.querySelector(".delete-link");
@@ -317,30 +295,24 @@
         return row;
     }
 
-    function loadDashboard() {
-        links = readLinks();
-        renderLinks();
-        renderStats(computeStats());
-    }
-
-    function resolveRedirect() {
-        const match = window.location.pathname.match(/^\/([A-Za-z0-9_-]{3,30})\/?$/);
-        if (!match || reservedCodes.has(match[1].toLowerCase())) {
-            return false;
+    async function loadDashboard(showLoader) {
+        if (showLoader) {
+            renderLoading();
         }
 
-        const code = match[1];
-        const link = links.find((item) => item.shortCode === code);
-        if (!link) {
-            showToast("This short link doesn't exist in this browser.");
-            window.history.replaceState({}, "", "/");
-            return false;
-        }
+        try {
+            const [linksData, statsData] = await Promise.all([
+                request("/api/urls"),
+                request("/api/stats")
+            ]);
 
-        link.clickCount += 1;
-        saveLinks();
-        window.location.replace(link.originalUrl);
-        return true;
+            links = Array.isArray(linksData) ? linksData : [];
+            renderLinks();
+            renderStats(statsData);
+        } catch (error) {
+            renderLoadError(error.message);
+            showToast(error.message);
+        }
     }
 
     async function copyToClipboard(text, button) {
@@ -396,7 +368,7 @@
 
     function openDeleteDialog(link) {
         pendingDelete = link;
-        els.deleteLinkLabel.textContent = shortUrlFor(link.shortCode);
+        els.deleteLinkLabel.textContent = link.shortUrl;
 
         if (typeof els.deleteDialog.showModal === "function") {
             els.deleteDialog.returnValue = "";
@@ -404,32 +376,29 @@
             return;
         }
 
-        if (window.confirm(`Delete ${shortUrlFor(link.shortCode)}? This can't be undone.`)) {
+        if (window.confirm(`Delete ${link.shortUrl}? This can't be undone.`)) {
             deleteLink(link);
         } else {
             pendingDelete = null;
         }
     }
 
-    function deleteLink(link) {
-        const previous = links;
-        links = links.filter((item) => item.id !== link.id);
+    async function deleteLink(link) {
+        try {
+            await request(`/api/urls/${encodeURIComponent(link.id)}`, {method: "DELETE"});
 
-        if (!saveLinks()) {
-            links = previous;
-            showToast("Couldn't delete locally. Check your browser storage settings.");
-            return;
+            if (els.resultShort.textContent === link.shortUrl) {
+                hideResult();
+            }
+
+            showToast("Link deleted.");
+            await loadDashboard(false);
+        } catch (error) {
+            showToast(error.message);
         }
-
-        if (els.resultShort.textContent === shortUrlFor(link.shortCode)) {
-            hideResult();
-        }
-
-        showToast("Link deleted.");
-        loadDashboard();
     }
 
-    els.form.addEventListener("submit", (event) => {
+    els.form.addEventListener("submit", async (event) => {
         event.preventDefault();
 
         const originalUrl = els.urlInput.value.trim();
@@ -456,14 +425,25 @@
         setLoading(true);
 
         try {
-            const createdLink = createLink(originalUrl, customCode || "");
+            const createdLink = await request("/api/urls", {
+                method: "POST",
+                body: JSON.stringify({
+                    originalUrl,
+                    customCode: customCode || null
+                })
+            });
+
+            if (!createdLink.shortUrl) {
+                throw new Error("The server returned an unexpected response. Please try again.");
+            }
+
             showResult(createdLink);
             setFormMessage("Link shortened successfully. Your new link is ready below.", "success");
             els.urlInput.value = "";
             els.customInput.value = "";
             els.urlInput.focus();
             showToast("Short link created.");
-            loadDashboard();
+            await loadDashboard(false);
         } catch (error) {
             setFormMessage(error.message, "error");
         } finally {
@@ -501,9 +481,9 @@
         }
     });
 
-    els.refreshButton.addEventListener("click", () => {
+    els.refreshButton.addEventListener("click", async () => {
         setRefreshLoading(true);
-        loadDashboard();
+        await loadDashboard(false);
         setRefreshLoading(false);
     });
 
@@ -520,6 +500,5 @@
 
     els.shortDomainLabel.textContent = `${window.location.host}/`;
 
-    loadDashboard();
-    resolveRedirect();
+    loadDashboard(true);
 })();
